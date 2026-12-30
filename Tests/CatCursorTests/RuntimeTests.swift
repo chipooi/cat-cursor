@@ -202,7 +202,7 @@ final class HuntTests: XCTestCase {
     func testStaysInsideTheWindow() {
         for speed: Float in [300, 1500, 6000] {
             for unit: Float in [1.15, 2.7] {
-                var g = Lab.SplitMix(UInt64(speed)), at = SIMD2<Float>(0, 0), to = at
+                var g = SplitMix(UInt64(speed)), at = SIMD2<Float>(0, 0), to = at
                 let b = Brain(unit: unit)
                 play(b, 30, { t, s in
                     if simd_distance(at, to) < speed / 30 { to = SIMD2(g.next01() - 0.5, g.next01() - 0.5) * 3000 }

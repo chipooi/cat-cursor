@@ -1,6 +1,3 @@
-import Foundation
-import simd
-
 /// Mirrors `Scene` in the shader.
 struct Scene {
     var view = SIMD4<Float>()
@@ -67,8 +64,9 @@ enum Rig {
         q.hip = trunk(p.hip); q.hipR *= 0.80; q.chest = trunk(p.chest); q.chestR *= 0.82
         q.bendX *= 0.78; q.bendY *= 0.78; q.shoulderL *= 0.7; q.shoulderR *= 0.7; q.axleY *= 0.76
         q.head = V3(p.head.x, p.head.y * 0.78 + 2.6, p.head.z * 0.78 + 0.6)
-        for k in [\Pose.fl, \Pose.fr] { let z = p[keyPath: k].z; q[keyPath: k].z -= 1.6 * (1 - smooth(13, 23, z)); q[keyPath: k].x *= 0.94 }
-        for k in [\Pose.bl, \Pose.br] { let z = p[keyPath: k].z; q[keyPath: k].z += 3.4 * (1 - smooth(-6, 6, z)); q[keyPath: k].x *= 0.90 }
+        func front(_ v: V3) -> V3 { V3(v.x * 0.94, v.y, v.z - 1.6 * (1 - smooth(13, 23, v.z))) }
+        func hind(_ v: V3) -> V3 { V3(v.x * 0.90, v.y, v.z + 3.4 * (1 - smooth(-6, 6, v.z))) }
+        q.fl = front(p.fl); q.fr = front(p.fr); q.bl = hind(p.bl); q.br = hind(p.br)
         return q
     }
     /// Middle of the head in cat space.

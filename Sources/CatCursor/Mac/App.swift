@@ -18,8 +18,7 @@ final class CatView: NSView {
 
 /// The transparent window that rides on the pointer. The hot spot is always its centre.
 final class Overlay {
-    /// Side of the window in cat units: room for a dot that has got well away from the cat.
-    static let span: CGFloat = 270
+    static let span = CGFloat(Frame.span)
     let panel: NSPanel, view: CatView
     let presentation = Presentation()
     private(set) var renderer: Renderer!

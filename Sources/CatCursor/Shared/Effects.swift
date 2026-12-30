@@ -1,6 +1,3 @@
-import AppKit
-import simd
-
 /// What the hot spot looks like.
 enum DotStyle { case dot, beam, yarn, hidden }
 
@@ -9,6 +6,9 @@ struct Effects {
     enum Kind { case spark, heart, zed, dust, bubble }
     struct Bit { var kind: Kind, born: Double, life: Float, at: SIMD2<Float>, drift: SIMD2<Float>, size: Float, seed: Float }
     var bits: [Bit] = []
+    /// The app starts it anywhere, the tuning tools always at the same place.
+    var dice: SplitMix
+    init(seed: UInt64) { dice = SplitMix(seed) }
 
     static let ink = CGColor(srgbRed: 0.10, green: 0.10, blue: 0.115, alpha: 1)
     static let paper = CGColor(srgbRed: 0.985, green: 0.982, blue: 0.975, alpha: 1)
@@ -17,7 +17,7 @@ struct Effects {
     static let amber = CGColor(srgbRed: 0.95, green: 0.72, blue: 0.25, alpha: 1)
 
     mutating func add(_ k: Kind, _ now: Double, life: Float, at: SIMD2<Float>, drift: SIMD2<Float> = .zero, size: Float = 1) {
-        bits.append(Bit(kind: k, born: now, life: life, at: at, drift: drift, size: size, seed: Float.random(in: 0...1)))
+        bits.append(Bit(kind: k, born: now, life: life, at: at, drift: drift, size: size, seed: dice.roll(0...1)))
     }
     mutating func prune(_ now: Double) { bits.removeAll { now - $0.born > Double($0.life) } }
 
@@ -107,47 +107,12 @@ struct Effects {
         c.addPath(h); c.setFillColor(amber); c.fillPath()
     }
 
-    // The sleeping cat repeats the same sizes at a steady refresh rate. Keep exact
-    // type sizes (no bitmap scaling) and bound storage even on variable refresh displays.
-    private final class Label {
-        let fill: CTLine, stroke: CTLine, origin: CGPoint
-
-        init(_ text: String, size: CGFloat) {
-            var font = NSFont.systemFont(ofSize: size, weight: .heavy)
-            if let d = font.fontDescriptor.withDesign(.rounded) { font = NSFont(descriptor: d, size: size) ?? font }
-            func line(_ colour: CGColor) -> CTLine {
-                CTLineCreateWithAttributedString(NSAttributedString(string: text,
-                    attributes: [.font: font, .foregroundColor: NSColor(cgColor: colour)!]))
-            }
-            fill = line(Effects.ink)
-            stroke = line(Effects.paper)
-            origin = CGPoint(x: -CTLineGetBoundsWithOptions(fill, .useOpticalBounds).midX, y: -size * 0.36)
-        }
-    }
-
-    private static let zeds: NSCache<NSNumber, Label> = {
-        let c = NSCache<NSNumber, Label>()
-        c.countLimit = 96
-        return c
-    }()
     private static let meow = Label("喵~", size: 11.5)
-
-    private static func zed(size: CGFloat) -> Label {
-        let key = NSNumber(value: Double(size))
-        if let label = zeds.object(forKey: key) { return label }
-        let label = Label("z", size: size)
-        zeds.setObject(label, forKey: key)
-        return label
-    }
 
     private static func label(_ c: CGContext, _ layout: Label, _ p: CGPoint, angle: CGFloat = 0,
                               outline: CGFloat = 0, alpha: CGFloat = 1) {
         c.saveGState(); c.setAlpha(alpha); c.translateBy(x: p.x, y: p.y); c.rotate(by: angle)
-        if outline > 0 {
-            c.setTextDrawingMode(.stroke); c.setStrokeColor(paper); c.setLineWidth(outline * 2); c.setLineJoin(.round)
-            c.textPosition = layout.origin; CTLineDraw(layout.stroke, c)
-        }
-        c.setTextDrawingMode(.fill); c.textPosition = layout.origin; CTLineDraw(layout.fill, c)
+        layout.draw(c, outline: outline)
         c.restoreGState()
     }
 
@@ -191,7 +156,7 @@ struct Effects {
                 Effects.heart(c, CGPoint(x: at.x + wob, y: at.y), CGFloat(b.size) * CGFloat(min(1, k * 6)), CGFloat(min(1, (1 - k) * 3)))
             case .zed:
                 let s = CGFloat(b.size) * CGFloat(0.55 + 0.6 * k)
-                Effects.label(c, Effects.zed(size: s), CGPoint(x: at.x + CGFloat(sin(k * 5)) * 1.5, y: at.y), angle: -0.15, outline: 1.1, alpha: CGFloat(min(1, k * 5) * min(1, (1 - k) * 3)))
+                Effects.label(c, Label.zed(size: s), CGPoint(x: at.x + CGFloat(sin(k * 5)) * 1.5, y: at.y), angle: -0.15, outline: 1.1, alpha: CGFloat(min(1, k * 5) * min(1, (1 - k) * 3)))
             case .bubble:
                 let pop = CGFloat(min(1, k * 9)), over = 1 + 0.18 * sin(min(1, k * 5) * .pi)
                 c.saveGState(); c.translateBy(x: at.x, y: at.y); c.scaleBy(x: pop * CGFloat(over), y: pop * CGFloat(over))

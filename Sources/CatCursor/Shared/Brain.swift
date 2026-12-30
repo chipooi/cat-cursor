@@ -1,7 +1,3 @@
-import CoreGraphics
-import Foundation
-import simd
-
 /// What the desk looks like this frame.
 struct Senses {
     var mouse = SIMD2<Float>(0, 0)          // points, y up
@@ -27,7 +23,7 @@ final class Brain {
     var yaw: Float { turn.x }
     private var modeStart: Double = 0
     private var shown = Pose(), speedOfPose = Pose(), glide = Glide(), fresh: Float?
-    private var effects = Effects()
+    private var effects: Effects
 
     private var last: SIMD2<Float>?, velocity = SIMD2<Float>(0, 0), speed: Float = 0
     private var goal: Float = -0.85, phase: Float = 0, gait = Gait(), moving: Float = 0, creeping: Float = 0
@@ -61,8 +57,9 @@ final class Brain {
     private var swingSign: Float = 0, swingLength: Float = 0, swingStart: Double = 0
     private var swings: [(at: Double, length: Float, time: Float)] = []
 
-    init(unit: Float, start: Double = 0) {
+    init(unit: Float, start: Double = 0, seed: UInt64 = .random(in: .min ... .max)) {
         self.unit = unit
+        effects = Effects(seed: seed)
         now = start
         to = Self.dir(goal) * (dotReach + gap)
         modeStart = start
@@ -414,7 +411,7 @@ final class Brain {
         let head = headOnScreen(shown, yaw, offset)
         if mode == .purr, t < 1.9, now - lastHeart > 0.26 {
             lastHeart = now
-            effects.add(.heart, now, life: 1.1, at: head + SIMD2(Float.random(in: -15...15), 15), drift: SIMD2(Float.random(in: -5...5), 18), size: Float.random(in: 2.6...4.2))
+            effects.add(.heart, now, life: 1.1, at: head + SIMD2(effects.dice.roll(-15...15), 15), drift: SIMD2(effects.dice.roll(-5...5), 18), size: effects.dice.roll(2.6...4.2))
         }
         if mode == .sleep, t > 0.8, t < 57, now - lastZed > 1.15 + 1e-6 {
             lastZed = now
@@ -423,7 +420,7 @@ final class Brain {
         }
         if mode == .follow, gait.gallop > 0.6, now - lastDust > 0.09 {
             lastDust = now
-            effects.add(.dust, now, life: 0.4, at: offset + Camera.project(SIMD3(-sin(yaw) * 11, 1, -cos(yaw) * 11)), drift: SIMD2(-velocity.x, -velocity.y) * 0.006, size: Float.random(in: 1.4...2.6))
+            effects.add(.dust, now, life: 0.4, at: offset + Camera.project(SIMD3(-sin(yaw) * 11, 1, -cos(yaw) * 11)), drift: SIMD2(-velocity.x, -velocity.y) * 0.006, size: effects.dice.roll(1.4...2.6))
         }
         effects.prune(now)
         yarn += (mode == .chase && !grabText ? dt / 0.10 : -dt / 0.12); yarn = clamp(yarn)

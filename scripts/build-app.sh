@@ -1,9 +1,15 @@
 #!/bin/zsh
-# Builds build/CatCursor.app (ad-hoc signed, for this Mac).
+# Builds build/CatCursor.app. With --package also dist/CatCursor-mac.zip, for Macs with Apple and Intel chips alike.
+# The signature is an ad-hoc one: on another Mac the first start has to be allowed by hand.
 set -euo pipefail
 cd "${0:A:h}/.."
-swift build -c release
-BIN=.build/release/CatCursor APP=build/CatCursor.app
+if [[ "${1:-}" == --package ]]; then
+  ARCHES=(--arch arm64 --arch x86_64) APP=build/package/CatCursor.app
+else
+  ARCHES=() APP=build/CatCursor.app
+fi
+swift build -c release $ARCHES
+BIN="$(swift build -c release $ARCHES --show-bin-path)/CatCursor"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/CatCursor"
 SET=build/icon.iconset; rm -rf "$SET"; mkdir -p "$SET"
@@ -32,3 +38,9 @@ cat > "$APP/Contents/Info.plist" <<'P'
 P
 codesign --force --sign - "$APP"
 echo "$APP"
+if [[ "${1:-}" == --package ]]; then
+  lipo -archs "$APP/Contents/MacOS/CatCursor"
+  mkdir -p dist; cp scripts/mac-readme.txt build/package/使用说明.txt
+  rm -f dist/CatCursor-mac.zip; ditto -c -k --norsrc build/package dist/CatCursor-mac.zip
+  echo dist/CatCursor-mac.zip
+fi

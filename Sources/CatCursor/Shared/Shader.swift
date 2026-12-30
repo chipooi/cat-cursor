@@ -1,10 +1,95 @@
 /// The cat is a signed-distance model ray-marched on the GPU, so markings live on the
 /// body and stay put from every angle. Three steps:
 ///   trace → flat colour + depth, ink → contour lines + sticker edge, blend → downsample + effects.
-let shaderSource = #"""
+/// There is one text for all systems. It is written in the words Metal and HLSL have in common;
+/// `metal` and `hlsl` add what differs.
+enum ShaderText {
+    static let metal = metalStart + replace(body, [
+        ("@scene", ""), ("@deco", ""),
+        ("@trace", """
+        kernel void trace(constant Scene& s [[buffer(0)]],
+                          texture2d<half, access::write> colourOut [[texture(0)]],
+                          texture2d<half, access::write> depthOut [[texture(1)]],
+                          uint2 id [[thread_position_in_grid]])
+        """),
+        ("@ink", """
+        kernel void ink(constant Scene& s [[buffer(0)]],
+                        texture2d<half, access::read> colourIn [[texture(0)]],
+                        texture2d<half, access::read> depthIn [[texture(1)]],
+                        texture2d<half, access::write> inkOut [[texture(2)]],
+                        uint2 id [[thread_position_in_grid]])
+        """),
+        ("@blend", """
+        kernel void blend(constant Scene& s [[buffer(0)]], constant Deco& d [[buffer(1)]],
+                          texture2d<float> cat [[texture(0)]], texture2d<float, access::read> slate [[texture(1)]],
+                          texture2d<float, access::write> blendOut [[texture(2)]], uint2 id [[thread_position_in_grid]])
+        """),
+    ])
+
+    /// Direct3D 11 has no references: the two structures are globals there, and nobody passes them on.
+    static let hlsl = replace(hlslStart + body, [
+        ("@scene", "cbuffer SceneBuffer : register(b0) { Scene s; }"), ("@deco", "cbuffer DecoBuffer : register(b1) { Deco d; }"),
+        ("constant Scene& s, ", ""), ("constant Scene& s)", ")"), ("constant Deco& d, ", ""),
+        ("(s, ", "("), ("(s)", "()"), ("aim(d, ", "aim("),
+        ("constexpr float2", "static const float2"), ("constant float", "static const float"), ("constant uint", "static const uint"),
+        ("static float ", "float "), ("static float2 ", "float2 "), ("static float3 ", "float3 "), ("static float4 ", "float4 "), ("static bool ", "bool "),
+        ("@trace", "[numthreads(8, 8, 1)] void trace(uint3 id3 : SV_DispatchThreadID)"),
+        ("@ink", "[numthreads(8, 8, 1)] void ink(uint3 id3 : SV_DispatchThreadID)"),
+        ("@blend", "[numthreads(8, 8, 1)] void blend(uint3 id3 : SV_DispatchThreadID)"),
+    ])
+
+    private static func replace(_ text: String, _ pairs: [(String, String)]) -> String {
+        var bytes = Array(text.utf8)
+        for (from, to) in pairs {
+            let a = Array(from.utf8), b = Array(to.utf8)
+            var out: [UInt8] = [], i = 0
+            out.reserveCapacity(bytes.count + 256)
+            while i < bytes.count {
+                if bytes[i] == a[0], i + a.count <= bytes.count, bytes[i..<i + a.count].elementsEqual(a) { out += b; i += a.count }
+                else { out.append(bytes[i]); i += 1 }
+            }
+            bytes = out
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    private static let metalStart = #"""
 #include <metal_stdlib>
 using namespace metal;
+#define OUT(type) thread type&
+#define LOOP
+#define get(texture, at) texture.read(at)
+#define put(texture, at, value) texture.write(value, at)
+constexpr sampler tap(coord::pixel, filter::linear, address::clamp_to_edge);
+#define soft(texture, at) texture.sample(tap, at, level(0))
 
+"""#
+
+    private static let hlslStart = #"""
+#define mix lerp
+#define OUT(type) out type
+#define LOOP [loop]
+#define get(texture_, at_) texture_[at_]
+#define put(texture_, at_, value_) texture_[at_] = value_
+#define id id3.xy
+Texture2D<float4> colourIn : register(t0);
+Texture2D<float2> depthIn : register(t1);
+Texture2D<float4> cat : register(t2);
+Texture2D<float4> slate : register(t3);
+RWTexture2D<unorm float4> colourOut : register(u0);
+RWTexture2D<float2> depthOut : register(u1);
+RWTexture2D<unorm float4> inkOut : register(u2);
+RWTexture2D<unorm float4> blendOut : register(u3);
+// `at` always lies on the corner between four trace pixels: their average is what a linear sampler gives
+float4 soft(Texture2D<float4> t, float2 at) {
+    uint w, h; t.GetDimensions(w, h);
+    int2 b = clamp(int2(at), int2(0, 0), int2(w, h) - 1), a = max(b - 1, int2(0, 0));
+    return (t[a] + t[int2(b.x, a.y)] + t[int2(a.x, b.y)] + t[b]) * 0.25;
+}
+
+"""#
+
+    private static let body = #"""
 struct Scene {
     float4 view;                     // px per unit, centre x, centre y (trace px), supersample
     float4 right, up, dir, origin;   // ray basis in cat space
@@ -21,7 +106,8 @@ struct Scene {
     float4 area;                     // x0 y0 x1 y1 of the traced box (trace px)
     float4 ball[10];                 // bounding balls: trunk, skull, ears, legs, tail halves
 };
-enum { Trunk = 1u, Skull = 2u, EarL = 4u, EarR = 8u, Leg0 = 16u, Legs = 0xF0u, TailA = 256u, TailB = 512u, Tail = 768u, Everything = 1023u };
+@scene
+constant uint Trunk = 1u, Skull = 2u, EarL = 4u, EarR = 8u, Leg0 = 16u, Legs = 0xF0u, TailA = 256u, TailB = 512u, Tail = 768u;
 
 static float smin(float a, float b, float k) {
     float h = max(k - abs(a - b), 0.0) / k;
@@ -57,7 +143,7 @@ static float3 toEar(constant Scene& s, float3 p, int i) {
     return float3(dot(q, s.ear[i * 4 + 1].xyz), dot(q, s.ear[i * 4 + 2].xyz), dot(q, s.ear[i * 4 + 3].xyz));
 }
 // pointed ear: a rounded triangle standing on its base
-static float triangle(float2 p, float2 q) {      // tip at the origin, base at q.y, half as wide as q.x
+static float wedge(float2 p, float2 q) {      // tip at the origin, base at q.y, half as wide as q.x
     p.x = abs(p.x);
     float2 a = p - q * clamp(dot(p, q) / dot(q, q), 0.0, 1.0), b = p - q * float2(clamp(p.x / q.x, 0.0, 1.0), 1.0);
     float2 d = min(float2(dot(a, a), p.y * q.x - p.x * q.y), float2(dot(b, b), q.y - p.y));
@@ -67,7 +153,7 @@ constant float2 kEar = float2(5.6, 9.4);
 static float ear(constant Scene& s, float3 p, int i) {
     float3 q = toEar(s, p, i);
     if (s.gaze.w == 0.0) return ellip(q, float3(6.4, 3.3, 4.6));
-    float2 w = float2(triangle(float2(q.x, kEar.y - q.y), kEar), abs(q.z) - mix(3.0, 0.5, clamp(q.y / kEar.y, 0.0, 1.0)));
+    float2 w = float2(wedge(float2(q.x, kEar.y - q.y), kEar), abs(q.z) - mix(3.0, 0.5, clamp(q.y / kEar.y, 0.0, 1.0)));
     return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - 1.2;
 }
 static float ears(constant Scene& s, float3 p, uint mask) {
@@ -80,9 +166,9 @@ static float3 pawSpace(constant Scene& s, float3 p, int i) {
     float3 v = p - s.leg[i * 3 + 2].xyz; float2 r = s.paw[i].xy;
     return float3(v.x, v.y * r.x + v.z * r.y, v.z * r.x - v.y * r.y);
 }
-static float legs(constant Scene& s, float3 p, uint mask, thread int& which) {
+static float legs(constant Scene& s, float3 p, uint mask, OUT(int) which) {
     float best = 1e3; which = 0;
-    for (int i = 0; i < 4; i++) {
+    LOOP for (int i = 0; i < 4; i++) {
         if (!(mask & (Leg0 << i))) continue;
         float4 a = s.leg[i * 3], b = s.leg[i * 3 + 1], c = s.leg[i * 3 + 2];
         float d = min(cone(p, a, b), cone(p, b, c));
@@ -91,10 +177,10 @@ static float legs(constant Scene& s, float3 p, uint mask, thread int& which) {
     }
     return best;
 }
-static float tail(constant Scene& s, float3 p, uint mask, thread float& at) {
+static float tail(constant Scene& s, float3 p, uint mask, OUT(float) at) {
     float best = 1e3; at = 0;
     int from = mask & TailA ? 0 : 4, to = mask & TailB ? 8 : 4;
-    for (int i = from; i < to; i++) {
+    LOOP for (int i = from; i < to; i++) {
         float3 a = s.tail[i].xyz, ba = s.tail[i + 1].xyz - a, pa = p - a;
         float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
         float d = length(pa - ba * h) - mix(s.tail[i].w, s.tail[i + 1].w, h);
@@ -252,7 +338,7 @@ static float3 nightFace(constant Scene& s, float3 q, float aa) {
         float eye = max(length(w) - 4.3, w.y - cut), pupil = (length(g / r) - 1.0) * r.x;
         float shine = min(length(float2(w.x * sx, w.y) - float2(s.gaze.y, s.gaze.z) * 1.35 - float2(-1.1, 1.3)) - 0.85, length(float2(w.x * sx, w.y) - float2(s.gaze.y, s.gaze.z) * 1.35 - float2(1.0, -1.2)) - 0.4);
         col = mix(col, kYellow, fill(max(eye, -pupil), aa));
-        col = mix(col, float3(1), fill(max(shine, eye), aa));
+        col = mix(col, float3(1, 1, 1), fill(max(shine, eye), aa));
     } else {
         float k = s.face.y > 0.5 ? -0.13 : 0.11;
         col = mix(col, kYellow, fill(max(abs(w.y + 1.0 - k * w.x * w.x + k * 5.0) - 0.55, abs(w.x) - 3.6), aa));
@@ -277,8 +363,8 @@ static float3 earColour(constant Scene& s, float3 p, bool left, float aa) {
     if (isBlack(s)) return kNight;
     if (!isCalico(s)) return kSilver;
     float3 q = toEar(s, p, left ? 0 : 1);
-    float in = triangle(float2(q.x, kEar.y - q.y - 1.2), kEar * 0.78) + 0.4;
-    return mix(left ? kGinger : kCoal, kRose, fill(max(in, 0.9 - q.z), aa));
+    float inside = wedge(float2(q.x, kEar.y - q.y - 1.2), kEar * 0.78) + 0.4;
+    return mix(left ? kGinger : kCoal, kRose, fill(max(inside, 0.9 - q.z), aa));
 }
 
 static float3 headColour(constant Scene& s, float3 q, float aa) {
@@ -325,8 +411,8 @@ static float3 headColour(constant Scene& s, float3 q, float aa) {
     float lid = max(open, dizzy);
     if (dizzy > 0.5) {
         float2 w = rot(toEye(m, q.y), 0.785);
-        float cross = min(brush(w, float2(-3.0, 0), float2(3.0, 0), 0.62, 0.62), brush(w, float2(0, -3.0), float2(0, 3.0), 0.62, 0.62));
-        col = mix(col, kInk, fill(cross, aa));
+        float mark = min(brush(w, float2(-3.0, 0), float2(3.0, 0), 0.62, 0.62), brush(w, float2(0, -3.0), float2(0, 3.0), 0.62, 0.62));
+        col = mix(col, kInk, fill(mark, aa));
     } else if (lid > 0.12) {
         float2 w = toEye(m, q.y);
         // eyelid edge: an arch falling away outwards, which reads as content rather than cross
@@ -342,8 +428,8 @@ static float3 headColour(constant Scene& s, float3 q, float aa) {
         float2 g2 = float2(w.x * sx, w.y) - float2(s.gaze.y * 0.9, s.gaze.z * 0.9);
         float pup = length(g2 / float2(mix(0.55, 0.95, s.gaze.x), 1.0)) - mix(1.0, 2.55, s.gaze.x);
         iris = mix(iris, float3(0.05, 0.06, 0.07), fill(pup, aa));
-        iris = mix(iris, float3(1.0), fill(length(g2 - float2(-0.95, 1.15)) - 0.95, aa));
-        iris = mix(iris, float3(1.0), 0.8 * fill(length(g2 - float2(0.95, -1.15)) - 0.45, aa));
+        iris = mix(iris, float3(1, 1, 1), fill(length(g2 - float2(-0.95, 1.15)) - 0.95, aa));
+        iris = mix(iris, float3(1, 1, 1), 0.8 * fill(length(g2 - float2(0.95, -1.15)) - 0.45, aa));
         col = mix(col, iris, fill(inner, aa));
     } else {
         // closed: a soft downward curve, or an upward one when happy
@@ -374,10 +460,7 @@ static float3 headColour(constant Scene& s, float3 q, float aa) {
 
 // ---- passes --------------------------------------------------------------------------------
 
-kernel void trace(constant Scene& s [[buffer(0)]],
-                  texture2d<half, access::write> colour [[texture(0)]],
-                  texture2d<half, access::write> depth [[texture(1)]],
-                  uint2 id [[thread_position_in_grid]]) {
+@trace {
     float2 px = float2(id) + s.area.xy + 0.5;
     float2 v = float2(px.x - s.view.y, s.view.z - px.y) / s.view.x;
     float3 o = s.origin.xyz + s.right.xyz * v.x + s.up.xyz * v.y;
@@ -385,15 +468,15 @@ kernel void trace(constant Scene& s [[buffer(0)]],
 
     // which parts can this ray touch, and between where and where
     uint mask = 0; float t = 1e3, tEnd = -1e3;
-    for (uint i = 0; i < 10; i++) {
+    LOOP for (uint i = 0; i < 10; i++) {
         float3 m = s.ball[i].xyz - o; float b = dot(m, dir), r2 = s.ball[i].w * s.ball[i].w - (dot(m, m) - b * b);
         if (r2 > 0) { float q = sqrt(r2); mask |= 1u << i; t = min(t, b - q); tEnd = max(tEnd, b + q); }
     }
     // ink only reads colour for hits. Misses need just the depth and outline distance.
-    if (mask == 0) { depth.write(half4(1e3, 1e3, 0, 0), id); return; }
+    if (mask == 0) { put(depthOut, id, half4(1e3, 1e3, 0, 0)); return; }
 
     bool hit = false; float closest = 1e3, at0 = t, gap = 1;
-    for (int i = 0; i < 150 && t < tEnd; i++) {
+    LOOP for (int i = 0; i < 150 && t < tEnd; i++) {
         float d = map(s, o + dir * t, mask);
         if (d < 0.03) { hit = true; break; }
         float next = max(d * 0.86, 0.07);
@@ -402,12 +485,12 @@ kernel void trace(constant Scene& s [[buffer(0)]],
     }
     if (!hit) {
         // rays are parallel, so the nearest approach is the distance to the outline on screen
-        if (closest < s.edge.y + 1.2) for (int i = 0; i < 3; i++) {
+        if (closest < s.edge.y + 1.2) { LOOP for (int i = 0; i < 3; i++) {
             float a = map(s, o + dir * (at0 - gap * 0.5), mask), b = map(s, o + dir * (at0 + gap * 0.5), mask);
             if (min(a, b) < closest) { closest = min(a, b); at0 += a < b ? -gap * 0.5 : gap * 0.5; }
             gap *= 0.5;
-        }
-        depth.write(half4(1e3, half(closest), 0, 0), id); return;
+        } }
+        put(depthOut, id, half4(1e3, half(closest), 0, 0)); return;
     }
 
     float3 p = o + dir * t;
@@ -429,37 +512,33 @@ kernel void trace(constant Scene& s [[buffer(0)]],
 
     if (isBlack(s) && part > 2.5) col = kNight;
     // one soft step of shade underneath
-    float lit = smoothstep(-0.38, -0.22, dot(n, s.light.xyz));
-    col *= mix(0.86, 1.0, lit);
-    colour.write(half4(half3(col), 1), id);
-    depth.write(half4(half(t), half(part), 0, 0), id);
+    float bright = smoothstep(-0.38, -0.22, dot(n, s.light.xyz));
+    col *= mix(0.86, 1.0, bright);
+    put(colourOut, id, half4(half3(col), 1));
+    put(depthOut, id, half4(half(t), half(part), 0, 0));
 }
 
-kernel void ink(constant Scene& s [[buffer(0)]],
-                texture2d<half, access::read> colour [[texture(0)]],
-                texture2d<half, access::read> depth [[texture(1)]],
-                texture2d<half, access::write> out [[texture(2)]],
-                uint2 id [[thread_position_in_grid]]) {
+@ink {
     constexpr float2 ringOf[16] = {
         float2(1, 0), float2(0.92388, 0.38268), float2(0.70711, 0.70711), float2(0.38268, 0.92388),
         float2(0, 1), float2(-0.38268, 0.92388), float2(-0.70711, 0.70711), float2(-0.92388, 0.38268),
         float2(-1, 0), float2(-0.92388, -0.38268), float2(-0.70711, -0.70711), float2(-0.38268, -0.92388),
         float2(0, -1), float2(0.38268, -0.92388), float2(0.70711, -0.70711), float2(0.92388, -0.38268) };
     int2 c = int2(id), hi = int2(s.area.zw - s.area.xy) - 1;
-    half2 me = depth.read(id).xy;
+    half2 me = half2(get(depthIn, id).xy);
     if (me.x > 900) {                                   // outside: sticker edge or nothing
-        out.write(float(me.y) < s.edge.y ? half4(0.985, 0.982, 0.975, 1) : half4(0), id);
+        put(inkOut, id, float(me.y) < s.edge.y ? half4(0.985, 0.982, 0.975, 1) : half4(0, 0, 0, 0));
         return;
     }
-    float w = s.edge.x * s.view.x; bool line = false, rim = false;
-    for (int i = 0; i < 16 && !line; i++) {
+    float w = s.edge.x * s.view.x; bool drawn = false, rim = false;
+    LOOP for (int i = 0; i < 16 && !drawn; i++) {
         float2 v = ringOf[i];
-        if (depth.read(uint2(clamp(c + int2(round(v * w)), int2(0), hi))).x > 900) { line = rim = true; break; }
-        half2 o = depth.read(uint2(clamp(c + int2(round(v * w * 0.72)), int2(0), hi))).xy;
-        line = (o.x - me.x > half(s.edge.z) && !(me.y == 1 && o.y == 1)) || (s.gaze.w == 0.0 && me.y == 2 && o.y == 1 && v.y > 0.35);     // overlap, or fold of the ear
+        if (get(depthIn, uint2(clamp(c + int2(round(v * w)), int2(0, 0), hi))).x > 900) { drawn = rim = true; break; }
+        half2 o = half2(get(depthIn, uint2(clamp(c + int2(round(v * w * 0.72)), int2(0, 0), hi))).xy);
+        drawn = (o.x - me.x > half(s.edge.z) && !(me.y == 1 && o.y == 1)) || (s.gaze.w == 0.0 && me.y == 2 && o.y == 1 && v.y > 0.35);     // overlap, or fold of the ear
     }
-    float3 ink = !isBlack(s) ? kInk : rim ? kNight : kFold;
-    out.write(line ? half4(half3(ink), 1) : colour.read(id), id);
+    float3 stroke = !isBlack(s) ? kInk : rim ? kNight : kFold;
+    put(inkOut, id, drawn ? half4(half3(stroke), 1) : half4(get(colourIn, id)));
 }
 
 struct Deco {
@@ -467,30 +546,29 @@ struct Deco {
     float4 paper;
     float4 shadow;     // centre, cos, sin of the facing direction
     float4 shadowSize; // length, width, strength, ground foreshortening
-    float4 dot;        // 0 none / 1 dot / 2 text beam, stretch x, stretch y, 1 if under the paw
+    float4 spot;       // 0 none / 1 dot / 2 text beam, stretch x, stretch y, 1 if under the paw
     float4 dust[6];    // centre, radius, alpha
     float4 box;        // pixels anything is drawn in
-    float4 effects;    // pixel bounds of the CoreGraphics tile
+    float4 effects;    // pixel bounds of the tile with the drawn effects
 };
+@deco
 static float4 over(float4 top, float4 below) { return top + below * (1 - top.a); }
 static float4 aim(constant Deco& d, float2 u, float px) {
     float4 paper = float4(0.985, 0.982, 0.975, 1), ink = float4(kInk, 1);
-    if (d.dot.x > 1.5) {
+    if (d.spot.x > 1.5) {
         float2 a = abs(u);
         float k = min(length(a - float2(0, clamp(a.y, 0.0, 6.0))), brush(a, float2(0.2, 6.1), float2(2.1, 7.0), 0, 0));
         return over(ink * saturate(0.5 - (k - 0.7) / px), paper * saturate(0.5 - (k - 1.8) / px));
     }
-    float r = length(u / d.dot.yz), f = px / min(d.dot.y, d.dot.z);
+    float r = length(u / d.spot.yz), f = px / min(d.spot.y, d.spot.z);
     float4 halo = float4(0, 0, 0, 0.17 * smoothstep(5.0 + 1.7 * px, 5.0 - 0.5 * px, r));
     return over(ink * saturate(0.5 - (r - 3.1) / f), over(paper * saturate(0.5 - (r - 5.0) / f), halo));
 }
 // A compute pass on purpose: the first render pass a process makes costs about 100 MB here.
-kernel void blend(constant Scene& s [[buffer(0)]], constant Deco& d [[buffer(1)]],
-                  texture2d<float> cat [[texture(0)]], texture2d<float, access::read> slate [[texture(1)]],
-                  texture2d<float, access::write> out [[texture(2)]], uint2 id [[thread_position_in_grid]]) {
+@blend {
     float2 pos = float2(id) + 0.5;
     float4 c = d.paper;
-    if (any(pos < d.box.xy) || any(pos > d.box.zw)) { out.write(c, id); return; }
+    if (any(pos < d.box.xy) || any(pos > d.box.zw)) { put(blendOut, id, c); return; }
     float px = 1.0 / d.view.x;
     float2 u = float2(pos.x - d.view.y, d.view.z - pos.y) * px;             // units from the hot spot
 
@@ -498,21 +576,22 @@ kernel void blend(constant Scene& s [[buffer(0)]], constant Deco& d [[buffer(1)]
     g = float2(dot(g, float2(d.shadow.z, d.shadow.w)), dot(g, float2(-d.shadow.w, d.shadow.z))) / d.shadowSize.xy;
     float r = length(g);
     if (r < 1) { float a = (r < 0.55 ? mix(0.30, 0.24, r / 0.55) : 0.24 * (1 - r) / 0.45) * d.shadowSize.z; c = over(float4(float3(0.05, 0.05, 0.08) * a, a), c); }
-    for (int i = 0; i < 6 && d.dust[i].w > 0; i++) {
+    LOOP for (int i = 0; i < 6 && d.dust[i].w > 0; i++) {
         float k = length((u - d.dust[i].xy) / float2(1, 0.7)) - d.dust[i].z, a = d.dust[i].w * saturate(0.5 - k / px);
         c = over(float4(float3(0.55, 0.55, 0.58) * a, a), c);
     }
-    bool aimed = d.dot.x > 0.5 && all(abs(u) < 11);
-    float4 mark = aimed ? aim(d, u, px) : float4(0);
-    if (d.dot.w > 0.5) c = over(mark, c);
+    bool aimed = d.spot.x > 0.5 && all(abs(u) < 11);
+    float4 mark = float4(0, 0, 0, 0);
+    if (aimed) mark = aim(d, u, px);
+    if (d.spot.w > 0.5) c = over(mark, c);
 
-    constexpr sampler tap(coord::pixel, filter::linear, address::clamp_to_edge);
     float2 at = pos * s.view.w - s.area.xy;                           // middle of a 2×2 block
-    if (all(at > 0) && all(at < s.area.zw - s.area.xy)) c = over(cat.sample(tap, at, level(0)) * s.edge.w, c);
+    if (all(at > 0) && all(at < s.area.zw - s.area.xy)) c = over(soft(cat, at) * s.edge.w, c);
 
-    if (d.dot.w < 0.5) c = over(mark, c);
+    if (d.spot.w < 0.5) c = over(mark, c);
     if (d.view.w > 0.5 && all(pos >= d.effects.xy) && all(pos < d.effects.zw))
-        c = over(slate.read(id - uint2(d.effects.xy)), c);
-    out.write(c, id);
+        c = over(get(slate, id - uint2(d.effects.xy)), c);
+    put(blendOut, id, c);
 }
 """#
+}

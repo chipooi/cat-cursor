@@ -1,8 +1,7 @@
 import AppKit
 import Metal
 
-/// Command-line pictures used while tuning the cat; never runs in the app itself.
-enum Lab {
+extension Lab {
     /// `LAB_LOOK=black` draws another cat.
     static let look = ProcessInfo.processInfo.environment["LAB_LOOK"].flatMap(Look.init) ?? .tiantian
 
@@ -19,6 +18,7 @@ enum Lab {
         for (i, cell) in cells.enumerated() {
             let x = i % columns * side, y = (rows - 1 - i / columns) * side
             c.draw(cell.1, in: CGRect(x: x, y: y, width: side, height: side))
+            if ProcessInfo.processInfo.environment["LAB_PLAIN"] != nil { continue }
             (cell.0 as NSString).draw(at: NSPoint(x: x + Int(label / 2), y: y + 4),
                                       withAttributes: [.font: NSFont.systemFont(ofSize: label), .foregroundColor: NSColor.darkGray])
         }
@@ -40,70 +40,13 @@ enum Lab {
 }
 
 extension Lab {
-    /// Plays a scripted session through the real Brain and lays frames out on a sheet.
-    struct Clip { var name: String; var length: Float; var shots: Int; var script: (Float, inout Senses) -> Void; var setup: (Brain) -> Void = { _ in } }
-
-    static var clips: [Clip] {
-        func go(_ vx: Float, _ vy: Float) -> (Float, inout Senses) -> Void { { t, s in s.mouse = SIMD2(vx, vy) * t } }
-        func press(_ p: Brain.Paw) -> (Float, inout Senses) -> Void {
-            { t, s in
-                let on = t > 0.1 && t < 0.3
-                if p == .left { s.left = on } else if p == .right { s.right = on } else { s.middle = on }
-                if t > 0.1, t <= 0.1 + 1 / 60 { s.pressed = [p] }
-            }
-        }
-        return [
-            Clip(name: "stalk left", length: 1.6, shots: 16, script: go(-85, 0)),
-            Clip(name: "walk left", length: 1.0, shots: 16, script: go(-190, 0)),
-            Clip(name: "trot left", length: 0.8, shots: 8, script: go(-420, 0)),
-            Clip(name: "turn", length: 1.0, shots: 16, script: { t, s in s.mouse.x = t < 0.4 ? -500 * t : -200 + 500 * (t - 0.4) }),
-            Clip(name: "small fix", length: 1.6, shots: 24, script: { t, s in s.mouse.x = -300 * clamp(t, 0, 0.5) + 14 * smooth(0.7, 0.9, t) }),
-            Clip(name: "desk", length: 8, shots: 64, script: { t, s in s.mouse = deskMouse(t) }),
-            Clip(name: "walk down-right", length: 1.2, shots: 8, script: go(160, -120)),
-            Clip(name: "walk up", length: 1.2, shots: 8, script: go(0, 220)),
-            Clip(name: "run right", length: 0.8, shots: 16, script: go(1300, 0)),
-            Clip(name: "left click", length: 0.6, shots: 8, script: press(.left)),
-            Clip(name: "right click", length: 0.6, shots: 8, script: press(.right)),
-            Clip(name: "middle click", length: 0.6, shots: 8, script: press(.both)),
-            Clip(name: "drag", length: 1.2, shots: 8, script: { t, s in
-                s.left = t > 0.1; if t > 0.1, t <= 0.1 + 1 / 60 { s.pressed = [.left] }; s.mouse = SIMD2(-max(0, t - 0.2) * 300, 0) }),
-            Clip(name: "scroll", length: 1.1, shots: 8, script: { t, s in if t > 0.1, t < 0.8 { s.scroll = -6 } }),
-            Clip(name: "volume", length: 1.4, shots: 8, script: { t, s in if t > 0.1, t <= 0.1 + 1 / 60 { s.volumeChanged = true } }),
-            Clip(name: "shake gently", length: 3.2, shots: 8, script: { t, s in s.mouse.x = t < 1.2 ? 45 * sin(t * 18) : 0 }),
-            Clip(name: "shake hard", length: 5.2, shots: 16, script: { t, s in s.mouse.x = t < 0.9 ? 140 * sin(t * 30) : 0 }),
-            Clip(name: "text", length: 1.0, shots: 8, script: { t, s in s.overText = true }),
-            Clip(name: "loading", length: 2.0, shots: 8, script: { t, s in s.loading = true }),
-            Clip(name: "reach out", length: 2.6, shots: 16, script: { _, _ in }, setup: { b in for _ in 0..<570 { _ = b.step(1 / 60, Senses()) } }),
-            Clip(name: "laser", length: 1.6, shots: 32, script: { t, s in s.mouse.x = 620 * smooth(0.05, 0.42, t) }),
-            Clip(name: "laser down-left", length: 1.6, shots: 32, script: { t, s in s.mouse = SIMD2(-420, -260) * smooth(0.05, 0.42, t) }),
-            Clip(name: "watch", length: 2.4, shots: 24, script: { t, s in s.mouse = SIMD2(9 * sin(t * 4), 6 * cos(t * 4)) }, setup: { b in for _ in 0..<60 { _ = b.step(1 / 60, Senses()) } }),
-            Clip(name: "settle", length: 1.6, shots: 16, script: { _, _ in }, setup: { b in for _ in 0..<208 { _ = b.step(1 / 60, Senses()) } }),
-            Clip(name: "startle", length: 0.8, shots: 16, script: { t, s in s.mouse.x = t > 0.1 ? 40 * min(t - 0.1, 0.1) : 0 }, setup: { b in b.settle(.sleep); for _ in 0..<240 { _ = b.step(1 / 60, Senses()) } }),
-            Clip(name: "swipe", length: 0.45, shots: 24, script: { t, s in s.left = t > 0.03 && t < 0.2; if t > 0.02, t <= 0.02 + 1 / 60 { s.pressed = [.left] } }),
-            Clip(name: "rest", length: 46, shots: 16, script: { _, _ in }),
-            Clip(name: "wake + stretch", length: 5, shots: 16, script: { t, s in s.mouse.x = t > 0.1 ? min(t - 0.1, 0.3) * 300 : 0 }, setup: { $0.settle(.sleep) }),
-        ]
-    }
-
-    static func play(_ clip: Clip, fps: Float, renderer r: Renderer, unit: Float, each: (Int, Float, Picture) -> Void) {
-        let b = Brain(unit: unit); clip.setup(b)
-        var s = Senses(); _ = b.step(1 / 60, s)
-        for i in 0..<Int(clip.length * fps) {
-            let t = Float(i) / fps
-            s.pressed = []; s.scroll = 0; s.volumeChanged = false
-            clip.script(t, &s)
-            var p = b.step(1 / fps, s); p.look = look
-            each(i, t, p)
-        }
-    }
-
     static func actions(_ dir: String, only: String?) throws {
         let unit = ProcessInfo.processInfo.environment["LAB_UNIT"].flatMap(Float.init) ?? 1.5, side = Int(unit * 180)
         let r = try Renderer(device: MTLCreateSystemDefaultDevice()!, points: CGFloat(side), scale: 1, unit: CGFloat(unit))
         for clip in clips where only == nil || clip.name.contains(only!) {
             var cells: [(String, CGImage)] = []
             let total = Int(clip.length * 60), every = max(1, total / clip.shots)
-            play(clip, fps: 60, renderer: r, unit: unit) { i, t, p in
+            play(clip, fps: 60, unit: unit, look: look) { i, t, p in
                 if i % every == every - 1, cells.count < clip.shots { cells.append((String(format: "%@ %.2f", clip.name, t), r.image(p))) }
             }
             grid(cells, columns: 8, side: side, path: "\(dir)/\(clip.name.replacingOccurrences(of: " ", with: "-")).png")
@@ -182,7 +125,7 @@ extension Lab {
         var cells: [(String, CGImage)] = []
         for (label, name, at) in wanted {
             var shot: Picture?
-            play(clips.first { $0.name == name }!, fps: 60, renderer: r, unit: unit) { _, t, p in if shot == nil, t >= at { shot = p } }
+            play(clips.first { $0.name == name }!, fps: 60, unit: unit, look: look) { _, t, p in if shot == nil, t >= at { shot = p } }
             // the cat sits in the upper middle of its window; trim the empty rest
             let x = shot!.offset.x, dot = x < -45 ? 350 : x < 0 ? 276 : 144
             cells.append((label, r.image(shot!).cropping(to: CGRect(x: 400 - dot, y: 166, width: 420, height: 420))!))

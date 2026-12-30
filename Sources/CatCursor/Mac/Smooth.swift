@@ -2,24 +2,6 @@ import Foundation
 import simd
 
 extension Lab {
-    /// How a hand really uses a mouse: a quick reach, a small correction (often backwards), a pause.
-    static let desk: [(at: Float, from: SIMD2<Float>, by: SIMD2<Float>, time: Float)] = {
-        var g = SplitMix(7), t: Float = 0.3, p = SIMD2<Float>(0, 0), out: [(at: Float, from: SIMD2<Float>, by: SIMD2<Float>, time: Float)] = []
-        for _ in 0..<16 {
-            let far = 40 * pow(18, g.next01()), a = g.next01() * 2 * .pi, d = SIMD2(cos(a), sin(a) * 0.6) * far, time = 0.22 + far / 2200
-            out.append((t, p, d, time)); p += d; t += time + 0.06
-            let fix = d * -(0.04 + 0.05 * g.next01()) + SIMD2(g.next01() - 0.5, g.next01() - 0.5) * 10
-            out.append((t, p, fix, 0.16)); p += fix; t += 0.16 + 0.15 + g.next01() * 1.1
-        }
-        return out
-    }()
-    static func deskMouse(_ t: Float) -> SIMD2<Float> {
-        guard let m = desk.last(where: { $0.at <= t }) else { return .zero }
-        let s = clamp((t - m.at) / m.time); return m.from + m.by * (s * s * s * (10 - 15 * s + 6 * s * s))
-    }
-    struct SplitMix { var x: UInt64; init(_ s: UInt64) { x = s }
-        mutating func next01() -> Float { x &+= 0x9E3779B97F4A7C15; var z = x; z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB; return Float((z ^ (z >> 31)) >> 40) / Float(1 << 24) } }
-
     /// Plays scripted sessions and reports how abruptly the head, hips, paws and tail tip change
     /// speed on the desk, in cat units per frame². A pop in the animation shows up as a peak.
     static func smoothness() {

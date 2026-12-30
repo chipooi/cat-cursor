@@ -1,5 +1,3 @@
-import Foundation
-
 /// Keep mouse sampling on every display tick. Carry fractional drawing intervals across ticks.
 struct DrawClock {
     private var deadline: Double?

@@ -1,6 +1,3 @@
-import Foundation
-import simd
-
 /// Three plain floats. Unlike SIMD3 it has no padding, so a Pose is a flat run of
 /// Floats and two poses can be blended element by element.
 struct V3 {
@@ -102,9 +99,9 @@ struct Glide {
         Pose.each(&rate, rate) { _, _ in w }
         func slow(_ v: inout Float, _ k: Float, _ most: Float) { v = min(w * k, most) }
         slow(&rate.headYaw, 1.25, 90); slow(&rate.headPitch, 1.25, 90); slow(&rate.headRoll, 1.1, 90)
-        for k: WritableKeyPath<Pose, Float> in [\.hip.x, \.hip.y, \.hip.z, \.hipR, \.bendX, \.bendY] { slow(&rate[keyPath: k], 0.8, 60) }
-        for k: WritableKeyPath<Pose, Float> in [\.bl.x, \.bl.y, \.bl.z, \.br.x, \.br.y, \.br.z] { slow(&rate[keyPath: k], 0.85, 60) }
-        for k: WritableKeyPath<Pose, Float> in [\.tailLift, \.tailSide, \.tailCurl, \.tailWrap, \.tailLong, \.tailWave, \.tailTip, \.tailFlick] { slow(&rate[keyPath: k], 0.55, 17) }
+        slow(&rate.hip.x, 0.8, 60); slow(&rate.hip.y, 0.8, 60); slow(&rate.hip.z, 0.8, 60); slow(&rate.hipR, 0.8, 60); slow(&rate.bendX, 0.8, 60); slow(&rate.bendY, 0.8, 60)
+        slow(&rate.bl.x, 0.85, 60); slow(&rate.bl.y, 0.85, 60); slow(&rate.bl.z, 0.85, 60); slow(&rate.br.x, 0.85, 60); slow(&rate.br.y, 0.85, 60); slow(&rate.br.z, 0.85, 60)
+        slow(&rate.tailLift, 0.55, 17); slow(&rate.tailSide, 0.55, 17); slow(&rate.tailCurl, 0.55, 17); slow(&rate.tailWrap, 0.55, 17); slow(&rate.tailLong, 0.55, 17); slow(&rate.tailWave, 0.55, 17); slow(&rate.tailTip, 0.55, 17); slow(&rate.tailFlick, 0.55, 17)
         off.tailPhase = 0
         // a quick action should not inherit a wild swing
         vel = speed
@@ -137,4 +134,17 @@ struct Spring {
         let n = max(1, Int((dt * rate / 0.25).rounded(.up))), h = dt / Float(n)
         for _ in 0..<n { v += (rate * rate * (target - x) - 2 * damping * rate * v) * h; x += v * h }
     }
+}
+
+/// Small random numbers that come out the same everywhere for the same start.
+struct SplitMix {
+    private var x: UInt64
+    init(_ s: UInt64) { x = s }
+    mutating func next01() -> Float {
+        x &+= 0x9E3779B97F4A7C15
+        var z = x
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return Float((z ^ (z >> 31)) >> 40) / Float(1 << 24)
+    }
+    mutating func roll(_ r: ClosedRange<Float>) -> Float { r.lowerBound + (r.upperBound - r.lowerBound) * next01() }
 }

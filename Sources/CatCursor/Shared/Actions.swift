@@ -1,5 +1,3 @@
-import Foundation
-
 let tau: Float = 2 * .pi
 
 /// Distance from the cat's origin to the dot it is looking at.
