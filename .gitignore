@@ -1,0 +1,8 @@
+build/
+.build/
+dist/
+.DS_Store
+# photos and early sketches stay here
+design/ref/
+design/sheet.png
+design/prompt.txt
