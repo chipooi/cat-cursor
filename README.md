@@ -13,7 +13,7 @@
 | | macOS | Windows |
 |---|---|---|
 | 系统 | macOS 14 以上，Apple 芯片和 Intel 芯片 | Windows 10 / 11，64 位 |
-| 安装包 | `CatCursor-mac.zip` | `CatCursor-windows-x64.zip` |
+| 安装包 | [CatCursor-mac.zip](https://github.com/chipooi/cat-cursor/releases/latest/download/CatCursor-mac.zip) | [CatCursor-windows-x64.zip](https://github.com/chipooi/cat-cursor/releases/latest/download/CatCursor-windows-x64.zip) |
 | 图标在哪 | 菜单栏 | 右下角托盘 |
 | 暂停或恢复 | `⌃⌥⌘C` | `Ctrl+Alt+Shift+C` |
 

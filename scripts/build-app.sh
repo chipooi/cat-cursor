@@ -12,6 +12,7 @@ swift build -c release $ARCHES
 BIN="$(swift build -c release $ARCHES --show-bin-path)/CatCursor"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/CatCursor"
+strip -S "$APP/Contents/MacOS/CatCursor"      # the debugging notes name folders of this Mac
 SET=build/icon.iconset; rm -rf "$SET"; mkdir -p "$SET"
 "$BIN" --icon build/icon.png
 for s in 16 32 128 256 512; do
